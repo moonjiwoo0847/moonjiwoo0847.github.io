@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>포트폴리오 보기</title>
+<style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body { font-family: "맑은 고딕", sans-serif; background: #111827; color: white; }
+    #viewer { display: flex; flex-direction: column; height: 100vh; height: 100dvh; background: #111827; }
+    /* 전체화면을 지원하지 않는 기기용 */
+    #viewer.expanded { position: fixed; inset: 0; z-index: 10; }
+    .bar { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; background: #172b4d; }
+    button, .back { background: transparent; color: white; border: 1px solid #7f93b5; border-radius: 5px; padding: 8px 14px; font: inherit; font-size: 14px; text-decoration: none; cursor: pointer; }
+    button:hover, .back:hover { background: #345580; }
+    .stage { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: pan-y pinch-zoom; }
+    #track { display: flex; height: 100%; transition: transform .35s ease; }
+    .slide { flex: 0 0 100%; height: 100%; padding: 12px 56px; display: flex; align-items: center; justify-content: center; }
+    .slide img { width: 100%; height: 100%; object-fit: contain; }
+    .arrow { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(23,43,77,.85); font-size: 22px; padding: 10px 14px; }
+    #prev { left: 8px; }
+    #next { right: 8px; }
+    button:disabled { opacity: .25; cursor: default; }
+    #count { text-align: center; padding: 10px; font-size: 14px; }
+    @media (max-width: 600px) { .slide { padding: 8px; } }
+</style>
+</head>
+<body>
+
+<div id="viewer">
+    <div class="bar">
+        <a class="back" href="index.html">← 목록</a>
+        <button type="button" id="full">⛶ 전체화면</button>
+    </div>
+    <div class="stage" id="stage">
+        <div id="track"></div>
+        <button type="button" class="arrow" id="prev" aria-label="이전 페이지">‹</button>
+        <button type="button" class="arrow" id="next" aria-label="다음 페이지">›</button>
+    </div>
+    <div id="count" aria-live="polite"></div>
+</div>
+
+<script>
+    const $ = id => document.getElementById(id);
+    const viewer = $("viewer"), track = $("track"), stage = $("stage");
+
+    // 주소 예: viewer.html?p=project01
+    const project = new URLSearchParams(location.search).get("p") || "project01";
+    let current = 0;
+    let images = [];
+
+    // GitHub Pages 주소에서 계정명과 저장소명을 알아내기
+    const owner = location.hostname.split(".")[0];
+    const first = location.pathname.split("/")[1];
+    const repo = first && !first.startsWith("viewer") ? first : `${owner}.github.io`;
+
+    // 저장소의 images/프로젝트 폴더에 있는 PNG를 파일명 순서로 가져오기
+    async function loadList() {
+        const url = `https://api.github.com/repos/${owner}/${repo}/contents/images/${encodeURIComponent(project)}`;
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(response.status);
+        const files = await response.json();
+        return files
+            .filter(f => f.type === "file" && /\.png$/i.test(f.name))
+            .map(f => f.name)
+            .sort((a, b) => a.localeCompare(b, "ko", { numeric: true }));
+    }
+
+    const addPages = list => list.map((name, i) => {
+        const slide = document.createElement("div");
+        slide.className = "slide";
+        const img = document.createElement("img");
+        img.alt = `${i + 1}페이지`;
+        img.dataset.src = `images/${encodeURIComponent(project)}/${encodeURIComponent(name)}`;
+        slide.appendChild(img);
+        track.appendChild(slide);
+        return img;
+    });
+
+    function show(index) {
+        if (!images.length) {
+            $("count").textContent = "표시할 페이지가 없습니다.";
+            $("prev").disabled = $("next").disabled = true;
+            return;
+        }
+        current = Math.max(0, Math.min(index, images.length - 1));
+        // 현재 페이지와 앞뒤 페이지만 미리 불러오기
+        for (let i = current - 1; i <= current + 1; i++) {
+            const img = images[i];
+            if (img && !img.src) img.src = img.dataset.src;
+        }
+        track.style.transform = `translateX(-${current * 100}%)`;
+        $("count").textContent = `${current + 1} / ${images.length}`;
+        $("prev").disabled = current === 0;
+        $("next").disabled = current === images.length - 1;
+    }
+
+    $("prev").addEventListener("click", () => show(current - 1));
+    $("next").addEventListener("click", () => show(current + 1));
+
+    function updateLabel() {
+        const on = document.fullscreenElement || viewer.classList.contains("expanded");
+        $("full").textContent = on ? "✕ 전체화면 종료" : "⛶ 전체화면";
+    }
+
+    function toggleFull() {
+        if (document.fullscreenElement) {
+            document.exitFullscreen();
+        } else if (viewer.requestFullscreen) {
+            viewer.requestFullscreen().catch(() => {});
+        } else {
+            viewer.classList.toggle("expanded");
+            updateLabel();
+        }
+    }
+
+    $("full").addEventListener("click", toggleFull);
+    document.addEventListener("fullscreenchange", updateLabel);
+
+    document.addEventListener("keydown", e => {
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
+        if (e.key === "ArrowLeft") show(current - 1);
+        else if (e.key === "ArrowRight") show(current + 1);
+        else if (e.key.toLowerCase() === "f") toggleFull();
+        else return;
+        e.preventDefault();
+    });
+
+    // 모바일: 손가락으로 밀어서 넘기기
+    let startX = null;
+    stage.addEventListener("touchstart", e => {
+        startX = e.touches.length === 1 ? e.touches[0].clientX : null;
+    }, { passive: true });
+    stage.addEventListener("touchend", e => {
+        if (startX === null) return;
+        const dx = e.changedTouches[0].clientX - startX;
+        if (Math.abs(dx) > 50) show(current + (dx < 0 ? 1 : -1));
+        startX = null;
+    });
+
+    $("count").textContent = "불러오는 중...";
+    $("prev").disabled = $("next").disabled = true;
+    loadList()
+        .then(list => {
+            images = addPages(list);
+            show(0);
+        })
+        .catch(() => {
+            $("count").textContent = "페이지를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
+        });
+</script>
+</body>
+</html>
